@@ -1,169 +1,59 @@
-# 👁️ Zero-Shot Object Detector (ZSOD) Built From Scratch
+# OpenSight — Zero-Shot Object Detection
 
-[![Python 3.10+](https://img.shields.io/badge/python-3.10+-blue.svg)](https://www.python.org/downloads/)
-[![PyTorch](https://img.shields.io/badge/PyTorch-2.x-EE4C2C.svg)](https://pytorch.org/)
-[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+A clean rebuild of the original project as an open-vocabulary object detection application. It uses pretrained Grounding DINO weights for visual-language grounding; the Flask API, UI, input validation, post-processing, visualization, and tests are independently implemented in this repository.
 
-A complete, production-grade **Zero-Shot Object Detection (ZSOD)** system implemented **from scratch** using ground-up Computer Vision algorithms and Neural Networks. 
+## Why this rebuild
 
-Unlike standard detectors or black-box API wrappers, this project demonstrates **how Zero-Shot Object Detection works at the algorithmic, mathematical, and architectural level**:
-- Multi-scale anchor proposals & spatial gradient objectness scoring
-- 4-Stage Deep Convolutional Feature Pyramid Backbone
-- Custom Region of Interest (RoI) Pooling & RoI Align
-- Semantic Language Vectorizer with subword GRU & ontological attribute embeddings
-- Multimodal Visual-Semantic Projection Head with temperature-scaled cosine alignment
-- Class-agnostic Bounding Box Offset Regressor
-- End-to-End training pipeline with Seen Base Classes vs Unseen Novel Zero-Shot validation
+The earlier implementation used randomly initialized networks, synthetic examples, heuristic region proposals, and uncalibrated similarity scores. Those choices do not provide a reliable zero-shot detector. This version uses a model pretrained for phrase grounding rather than presenting a randomly initialized network as a working zero-shot model.
 
----
+## Features
 
-## 🏗️ Architectural Overview (Implemented From Scratch)
+- Upload an image and query up to 30 object descriptions.
+- Grounding DINO open-vocabulary phrase grounding.
+- Configurable box and text thresholds.
+- Coordinate clipping, degenerate-box filtering, class-aware NMS, and maximum detection count.
+- Annotated image output and per-detection scores.
+- Health endpoint and Docker deployment configuration.
+- Unit tests for geometry and query normalization.
 
-```mermaid
-graph TD
-    IMG["Input Image (H x W x 3)"] --> BACKBONE["ScratchVisionBackbone (4 Conv Stages)"]
-    IMG --> PROP["ScratchRegionProposalGenerator (Multi-Scale Anchors + Sobel Energy)"]
-    BACKBONE --> FMAP["Stride-16 Feature Map (C=256)"]
-    PROP --> ROIS["Candidate RoI Boxes (x1, y1, x2, y2)"]
-    FMAP --> ROIPOOL["RoI Pooling / RoI Align (7x7 Spatial Grid)"]
-    ROIS --> ROIPOOL
-    ROIPOOL --> VIS_EMBED["Visual Representation Vector v_r ∈ R^128"]
+## Run locally
 
-    TEXT["Natural Language Prompts q"] --> SEM_ENC["ScratchSemanticEncoder (Subword BiGRU + Ontological Attributes)"]
-    SEM_ENC --> TXT_EMBED["Semantic Language Embedding w_q ∈ R^128"]
+Python 3.11 is recommended. A GPU with sufficient VRAM is recommended; CPU inference is supported but may be slow.
 
-    VIS_EMBED --> ALIGN["Multimodal Aligner (Cosine Dot Product / Temperature τ)"]
-    TXT_EMBED --> ALIGN
-    ALIGN --> SIM["Match Probability Matrix P(q | r)"]
+    python -m venv .venv
+    # Windows: .venv\Scripts\activate
+    # Linux/macOS: source .venv/bin/activate
+    pip install -r requirements.txt
+    python app.py
 
-    VIS_EMBED --> REG["ScratchBoxRegressor (2-Layer MLP)"]
-    ROIS --> REG
-    REG --> REF_BOX["Refined Bounding Boxes"]
+Open http://127.0.0.1:5000. The first request downloads the model from Hugging Face and may take several minutes.
 
-    SIM --> NMS["Non-Maximum Suppression (NMS)"]
-    REF_BOX --> NMS
-    NMS --> DETS["Final Detections & Cropped Patches"]
-```
+## API
 
----
+POST /api/detect as multipart form data:
+- image: image file
+- queries: comma-separated phrases, e.g. red car, person, traffic light
+- box_threshold: optional float from 0.05 to 0.95
+- text_threshold: optional float from 0.05 to 0.95
 
-## 🧮 Mathematical Formulation
+GET /health returns service and model-loading status.
 
-### 1. Visual-Semantic Multimodal Alignment
-Each region proposal $r$ is mapped to a normalized visual embedding $\hat{\mathbf{v}}_r \in \mathbb{R}^D$ and each text prompt $q$ to a normalized semantic embedding $\hat{\mathbf{w}}_q \in \mathbb{R}^D$. The zero-shot match probability is:
+## Thresholds and false positives
 
-$$P(q \mid r) = \sigma\left(\frac{\hat{\mathbf{v}}_r \cdot \hat{\mathbf{w}}_q}{\tau} + b_{\text{bg}}\right)$$
+The default thresholds are conservative starting points, not a universal calibration. Raising thresholds generally reduces weak predictions but may reduce recall. A detector can still produce false positives on blank or unrelated images. Do not interpret its score as a calibrated probability. Evaluate the chosen checkpoint and thresholds on a held-out negative-image set from the intended domain before deployment.
 
-Where:
-- $\hat{\mathbf{v}}_r = \frac{\mathbf{v}_r}{\|\mathbf{v}_r\|_2}$
-- $\hat{\mathbf{w}}_q = \frac{\mathbf{w}_q}{\|\mathbf{w}_q\|_2}$
-- $\tau$ is a learnable temperature parameter
-- $b_{\text{bg}}$ is the background rejection bias
+## Evaluation plan
 
-### 2. Multi-Task Training Objective
-The model is trained on a set of **Seen Classes** $\mathcal{S}$ using joint contrastive and regression objectives:
+Use a fixed, versioned test set with image-level train/validation/test separation. Include negative images (blank walls, empty floors, sky, textures), positive images (single and multiple instances, occlusion, small objects, clutter, varied lighting), unseen categories, and prompt variants. Report COCO mAP@[.50:.95], AP50, precision, recall, F1, false positives per image, and negative-image false-positive rate. Select thresholds on validation data only; report final metrics once on the held-out test set. No accuracy claim is made until these measurements are run on real labeled data.
 
-$$\mathcal{L}_{\text{total}} = \mathcal{L}_{\text{InfoNCE}} + \lambda_{\text{box}} \mathcal{L}_{\text{SmoothL1}}$$
+## Deployment
 
-$$\mathcal{L}_{\text{InfoNCE}} = -\log \frac{\exp(\hat{\mathbf{v}}_i \cdot \hat{\mathbf{w}}_{y_i} / \tau)}{\sum_{c \in \mathcal{S}} \exp(\hat{\mathbf{v}}_i \cdot \hat{\mathbf{w}}_c / \tau)}$$
+The Dockerfile and render.yaml provide a starting point for Render. Model downloads require outbound network access and enough RAM/disk. Monitor memory and cold-start time. For production GPU inference, deploy the model service to a GPU-capable host and keep the Flask interface/API independently deployable.
 
-At inference time, the model is evaluated on **Unseen Classes** $\mathcal{U}$ where $\mathcal{S} \cap \mathcal{U} = \emptyset$. Because the semantic manifold interpolates between concepts, visual features align with novel words without any fine-tuning.
+## Model and licensing
 
----
+The detector uses IDEA-Research/grounding-dino-tiny through Hugging Face Transformers. Review the model card, upstream license, and checkpoint terms before redistribution or commercial use. This repository does not bundle model weights.
 
-## 📁 Repository Structure
+## Disclaimer
 
-```
-├── from_scratch/                  # Ground-up implementation (Zero blackbox models)
-│   ├── __init__.py                # Package exports
-│   ├── backbone.py                # 4-stage convolutional backbone & RoI projection head
-│   ├── region_proposal.py         # Multi-scale anchor generation, Sobel energy, & RoI pooling
-│   ├── semantic_encoder.py        # Subword BiGRU + ontological attribute text encoder
-│   ├── multimodal_alignment.py    # Temperature-scaled cosine projection head
-│   ├── box_regressor.py           # Class-agnostic box refinement MLP
-│   ├── loss.py                    # InfoNCE contrastive loss & Smooth L1 regression loss
-│   └── zero_shot_detector.py      # Master Zero-Shot Detector network
-│
-├── train_from_scratch.py          # Complete training & zero-shot generalization experiment
-├── scratch_model.pth              # Saved model weights trained on base seen classes
-│
-├── zero_shot_detector/            # Supporting tools & foundation model loader
-│   ├── model.py                   # Unified detector interface
-│   ├── visualizer.py              # Bounding box rendering & crop extractor
-│   ├── evaluator.py               # Precision, Recall, F1, mAP@50, mAP@75, COCO mAP
-│   └── utils.py                   # Loaders, NMS, COCO & YOLO exporters
-│
-├── app.py                         # Flask Web Dashboard & REST API
-├── cli.py                         # Command-Line Interface (CLI)
-├── samples/                       # Bundled test images (Desk, Traffic, Living Room)
-├── templates/index.html           # Dark-mode dashboard with Webcam & Playground
-└── tests/test_detector.py         # 10 unit & integration tests (10/10 passed)
-```
-
----
-
-## 🚀 Quick Start Guide
-
-### 1. Run the Web Dashboard
-```bash
-python app.py
-```
-Open **[http://127.0.0.1:5000](http://127.0.0.1:5000)** in your browser.
-- Switch between **Custom Architecture (From Scratch)** and transformer backbones.
-- Test with sample images, custom uploads, or real-time webcam video.
-- Export detected objects to COCO JSON or YOLO format.
-
-### 2. Run From-Scratch Training Experiment
-Demonstrate the fundamental Zero-Shot Learning experiment:
-```bash
-python train_from_scratch.py 4
-```
-Output:
-```
-=================================================================
-[*] ZERO-SHOT OBJECT DETECTOR: FROM-SCRATCH TRAINING EXPERIMENT
-=================================================================
-[-] Seen (Base) Training Classes: ['car', 'person', 'dog', 'chair']
-[-] Unseen Novel Zero-Shot Classes: ['laptop', 'coffee mug', 'potted plant', 'traffic light']
------------------------------------------------------------------
-1. Synthesizing seen-class training batches...
-2. Training visual-semantic projection weights over 4 epochs...
-  Epoch [01/04] - Loss: 6.8294 (Align: 1.8998, Box L1: 6.1620)
-  Epoch [03/04] - Loss: 5.7829 (Align: 1.0598, Box L1: 5.9039)
-  Epoch [04/04] - Loss: 5.4756 (Align: 0.4825, Box L1: 6.2413)
-
-[OK] Training completed in 75.28s
-[OK] Model weights saved to: scratch_model.pth
-
-[*] EVALUATING ZERO-SHOT DETECTION ON UNSEEN NOVEL CATEGORIES
-Querying UNSEEN classes: ['laptop', 'coffee mug', 'potted plant', 'traffic light']
-[OK] Successfully detected instances of UNSEEN classes:
-  1. [laptop] (conf: 77.30%) -> box: [62.6, 314.3, 289.1, 599.9]
-  2. [laptop] (conf: 75.92%) -> box: [112.4, 350.4, 367.2, 482.9]
-[OK] Saved Zero-Shot inference output to: scratch_detected_unseen.jpg
-```
-
-### 3. Command-Line Detection (CLI)
-```bash
-python cli.py --image samples/office_desk.jpg --queries "laptop, coffee mug, computer mouse" --model from-scratch --output result.jpg
-```
-
-### 4. Run Benchmark Suite
-```bash
-python cli.py --benchmark
-```
-
-### 5. Run Unit Tests
-```bash
-python -m unittest tests/test_detector.py
-```
-
----
-
-## 💼 Company Presentation Highlights
-
-When presenting this project to a hiring committee or technical team:
-
-1. **Not a Black-Box Wrapper**: Every critical component (from Sobel edge proposal generation and RoI Pooling to custom subword GRU encoding and temperature-calibrated contrastive matching) is implemented directly in Python and PyTorch.
-2. **True Zero-Shot Protocol**: The system strictly separates **Seen Base Classes** (used during training) from **Unseen Novel Classes** (queried at test time), proving generalization without prior bounding box annotations.
-3. **Enterprise Readiness**: Includes a full REST API, interactive web dashboard, real-time camera inference, COCO/YOLO exporters, and a complete evaluation suite.
+Research prototype, not a safety-critical perception system. Validate outputs on your own data before relying on them.

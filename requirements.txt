@@ -1,11 +1,8 @@
-# Core Deep Learning & Computer Vision
+Flask==3.1.0
+Pillow==11.1.0
+numpy==2.2.2
+transformers==4.49.0
 torch>=2.2.0
-torchvision>=0.17.0
-transformers>=4.38.0
-pillow>=10.0.0
-numpy>=1.24.0
-scipy>=1.10.0
-matplotlib>=3.7.0
-
-# Web Application & API
-flask>=3.0.0
+opencv-python-headless==4.11.0.86
+gunicorn==23.0.0
+pytest==8.3.4
