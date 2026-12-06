@@ -1,0 +1,13 @@
+services:
+  - type: web
+    name: opensight-zero-shot-detector
+    runtime: docker
+    plan: standard
+    healthCheckPath: /health
+    envVars:
+      - key: MODEL_ID
+        value: IDEA-Research/grounding-dino-tiny
+      - key: BOX_THRESHOLD
+        value: "0.35"
+      - key: TEXT_THRESHOLD
+        value: "0.30"
